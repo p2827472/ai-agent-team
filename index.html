@@ -37,9 +37,15 @@
   </header>
 
   <main>
-    <section class="card ask">
+    <section class="card ask" id="askCard">
       <label for="task" class="label">대장에게 맡길 일</label>
       <textarea id="task" rows="4" placeholder="예) 중학교 2학년 농구 수업 3차시 계획을 짜 줘. 차시마다 목표, 활동, 평가를 넣어 줘."></textarea>
+      <ul id="fileList" class="files" hidden></ul>
+      <div class="row">
+        <label class="filebtn" for="fileInput">📎 파일 올리기</label>
+        <input type="file" id="fileInput" multiple hidden />
+        <span class="filehint">그림 · PDF · 워드 · 한글(hwpx) · 텍스트</span>
+      </div>
       <div class="row">
         <span id="modeBadge" class="badge"></span>
         <button id="run" class="primary" type="button">▶ 팀에게 맡기기</button>

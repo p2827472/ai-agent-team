@@ -1,6 +1,7 @@
 // AI 에이전트 팀: 대장 클로드가 일을 나누고, 부하 제미나이와 GPT가 일하고, 대장이 최종 정리한다.
 // 서버 없이 브라우저에서 각 회사 API를 직접 부른다. 키는 이 브라우저의 localStorage에만 저장한다.
 import Anthropic from "./vendor/anthropic-sdk.js";
+import { ACCEPT, MAX_TOTAL_BYTES, readAttachment, claudeContent, geminiParts, openaiInput, sizeText } from "./files.js";
 
 const STORE_KEY = "aiAgentTeam.settings.v1";
 
@@ -126,6 +127,7 @@ function friendlyError(who, err) {
   const raw = err?.message || "";
   if (status === 401 || status === 403 || /api key|api_key|invalid.*key|authentication/i.test(raw))return `${who}: 키가 맞지 않거나 권한이 없어요. 설정에서 키를 확인해 주세요.`;
   if (status === 404) return `${who}: 모델 이름을 찾지 못했어요. 설정에서 모델 이름을 확인해 주세요.`;
+  if (status === 413) return `${who}: 첨부 파일이 너무 커서 받지 않았어요. 파일 수나 크기를 줄여 주세요.`;
   if (status === 429) return `${who}: 요청이 너무 많거나 계정 잔액·한도가 부족해요. 잠시 뒤 다시 해 보세요.`;
   if (status >= 500) return `${who}: 회사 서버에 일시적인 문제가 있어요. 잠시 뒤 다시 해 보세요.`;
   if (err instanceof TypeError || /failed to fetch|network|connection error/i.test(raw)) {
@@ -140,13 +142,13 @@ function claudeClient() {
   return new Anthropic({ apiKey: settings.anthropicKey, dangerouslyAllowBrowser: true });
 }
 
-async function askClaude({ system, user, schema }) {
+async function askClaude({ system, user, schema, files = [] }) {
   const client = claudeClient();
   const params = {
     model: settings.claudeModel,
     max_tokens: 16000,
     system,
-    messages: [{ role: "user", content: user }],
+    messages: [{ role: "user", content: files.length ? claudeContent(user, files) : user }],
     output_config: { effort: settings.claudeEffort || "medium" },
   };
   if (schema) params.output_config.format = { type: "json_schema", schema };
@@ -177,14 +179,14 @@ async function askClaude({ system, user, schema }) {
 }
 
 // ---------- 부하: Gemini ----------
-async function askGemini({ system, user }) {
+async function askGemini({ system, user, files = [] }) {
   const model = encodeURIComponent(settings.geminiModel);
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": settings.geminiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: user }] }],
+      contents: [{ role: "user", parts: geminiParts(user, files) }],
     }),
   });
   const data = await r.json().catch(() => ({}));
@@ -207,11 +209,11 @@ async function askGemini({ system, user }) {
 }
 
 // ---------- 부하: GPT ----------
-async function askGPT({ system, user }) {
+async function askGPT({ system, user, files = [] }) {
   const r = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${settings.openaiKey}` },
-    body: JSON.stringify({ model: settings.openaiModel, instructions: system, input: user }),
+    body: JSON.stringify({ model: settings.openaiModel, instructions: system, input: files.length ? openaiInput(user, files) : user }),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -237,26 +239,28 @@ async function askGPT({ system, user }) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demoFail = new URLSearchParams(location.search).get("demoFail"); // ?demoFail=gemini 또는 gpt
 
-async function fakeClaudePlan(task) {
+async function fakeClaudePlan(task, files = []) {
   await sleep(900);
+  const seen = files.length ? `첨부 파일 ${files.length}개(${files.map((f) => f.name).join(", ")})도 함께 읽었다고 치고, ` : "";
   return JSON.stringify({
-    summary: `"${short(task)}" 일을 두 갈래로 나눴어요. 제미나이는 내용의 뼈대와 자료를, GPT는 실제로 쓸 수 있는 활동과 예시를 맡아요. 두 결과를 비교해 더 나은 점을 골라 합칠게요.`,
+    summary: `${seen}"${short(task)}" 일을 두 갈래로 나눴어요. 제미나이는 내용의 뼈대와 자료를, GPT는 실제로 쓸 수 있는 활동과 예시를 맡아요. 두 결과를 비교해 더 나은 점을 골라 합칠게요.`,
     gemini_task: `다음 일의 핵심 내용과 순서를 정리해 줘: ${task}`,
     gpt_task: `다음 일에 바로 쓸 수 있는 구체적인 활동과 예시를 만들어 줘: ${task}`,
   });
 }
 
-async function fakeWorker(name, order) {
+async function fakeWorker(name, order, files = []) {
   await sleep(name === "gemini" ? 1400 : 1900);
   if (demoFail === name) {
     const e = new Error("연습용으로 일부러 낸 오류예요.");
     e.status = 500;
     throw e;
   }
+  const got = files.length ? `\n\n받은 파일: ${files.map((f) => f.name).join(", ")}` : "";
   if (name === "gemini") {
-    return `(연습용 가짜 답) 제미나이가 정리한 뼈대예요.\n\n1. 목표 정하기\n2. 필요한 자료 모으기\n3. 단계별 순서 짜기\n4. 마무리와 점검\n\n받은 지시: ${short(order, 60)}`;
+    return `(연습용 가짜 답) 제미나이가 정리한 뼈대예요.\n\n1. 목표 정하기\n2. 필요한 자료 모으기\n3. 단계별 순서 짜기\n4. 마무리와 점검\n\n받은 지시: ${short(order, 60)}${got}`;
   }
-  return `(연습용 가짜 답) GPT가 만든 활동 예시예요.\n\n• 짝 활동: 서로 설명해 보기\n• 모둠 활동: 역할 나눠 해 보기\n• 확인 활동: 3문항 퀴즈로 점검\n\n받은 지시: ${short(order, 60)}`;
+  return `(연습용 가짜 답) GPT가 만든 활동 예시예요.\n\n• 짝 활동: 서로 설명해 보기\n• 모둠 활동: 역할 나눠 해 보기\n• 확인 활동: 3문항 퀴즈로 점검\n\n받은 지시: ${short(order, 60)}${got}`;
 }
 
 async function fakeClaudeFinal(task, results) {
@@ -296,15 +300,17 @@ const PLAN_SYSTEM = `너는 AI 에이전트 팀의 대장(두뇌)이다. 부하�
 - 일을 나눌 수 있으면 서로 겹치지 않게 나누고, 나누기 어려우면 같은 일을 다른 관점(예: 꼼꼼한 정리 vs 창의적인 예시)으로 맡겨 비교할 수 있게 한다.
 - 각 지시는 부하가 원래 질문을 못 봐도 일할 수 있게 필요한 맥락을 모두 담는다.
 - 모든 글은 한국어로, 영어를 섞지 않는다.
+- 첨부 파일이 있으면 내용을 확인하고, 부하들도 같은 파일을 받는다는 것을 알고 지시한다(파일 내용을 지시에 다시 옮겨 적을 필요는 없다).
 - 결과는 정해진 JSON 형식으로만 낸다.`;
 
 const WORKER_SYSTEM = `너는 AI 에이전트 팀의 부하다. 대장이 준 지시대로 일하고 결과만 낸다.
 - 한국어로 답하고, 영어를 섞지 않는다.
+- 첨부 파일이 있으면 그 내용을 근거로 일한다.
 - 모르는 것은 지어내지 말고 모른다고 쓴다.
 - 대장이 검토하기 쉽게 핵심부터, 짧은 단락과 목록으로 쓴다.`;
 
 const FINAL_SYSTEM = `너는 AI 에이전트 팀의 대장(두뇌)이다. 두 부하(제미나이, GPT)의 결과를 검토해 사용자에게 줄 최종 답을 쓴다.
-- 두 결과를 비교해 맞는 것, 더 좋은 것을 골라 합치고, 틀리거나 근거 없는 내용은 고치거나 뺀다.
+- 두 결과를 비교해 맞는 것, 더 좋은 것을 골라 합치고, 틀리거나 근거 없는 내용은 고치거나 뺀다. 첨부 파일이 있으면 파일 내용과 맞는지 확인한다.
 - 실패한 부하가 있으면 남은 결과와 네 판단으로 채운다.
 - 맨 앞에 핵심 답을 두고, 끝에 "검토 메모"로 두 부하 결과의 차이와 네가 고친 점을 2~3줄로 적는다.
 - 한국어로만 쓰고 영어를 섞지 않는다. 마크다운 기호(#, **)는 쓰지 말고 번호와 줄바꿈으로 정리한다.`;
@@ -331,6 +337,11 @@ let running = false;
 async function runTeam() {
   if (running) return;
   const task = $("task").value.trim();
+  const files = attachments.slice();
+  if (!task && files.length) {
+    $("task").value = "첨부한 파일을 읽고 핵심을 정리해 줘.";
+    return runTeam();
+  }
   if (!task) {
     showNotice("대장에게 맡길 일을 먼저 적어 주세요.");
     $("task").focus();
@@ -352,8 +363,8 @@ async function runTeam() {
     let plan;
     try {
       const planText = settings.demo
-        ? await fakeClaudePlan(task)
-        : await askClaude({ system: PLAN_SYSTEM, user: `사용자가 맡긴 일:\n${task}`, schema: PLAN_SCHEMA });
+        ? await fakeClaudePlan(task, files)
+        : await askClaude({ system: PLAN_SYSTEM, user: `사용자가 맡긴 일:\n${task}`, schema: PLAN_SCHEMA, files });
       plan = parsePlan(planText, task);
       setStep("step-plan", "ok", plan.summary);
     } catch (err) {
@@ -379,7 +390,7 @@ async function runTeam() {
         setStep(w.step, "run", `${w.who}가 일하고 있어요…`, w.order);
         try {
           const userMsg = `대장의 지시:\n${w.order}\n\n참고로, 사용자가 처음 맡긴 일:\n${task}`;
-          const out = settings.demo ? await fakeWorker(w.key, w.order) : await w.call({ system: WORKER_SYSTEM, user: userMsg });
+          const out = settings.demo ? await fakeWorker(w.key, w.order, files) : await w.call({ system: WORKER_SYSTEM, user: userMsg, files });
           results[w.key] = { ok: true, text: out };
           setStep(w.step, "ok", out);
         } catch (err) {
@@ -404,6 +415,7 @@ async function runTeam() {
         : await askClaude({
             system: FINAL_SYSTEM,
             user: `사용자가 맡긴 일:\n${task}\n\n네가 세운 작전:\n${plan.summary}\n\n부하들의 결과:\n${report}`,
+            files,
           });
       setStep("step-final", "ok", finalText);
       $("copy").hidden = false;
@@ -417,7 +429,74 @@ async function runTeam() {
   }
 }
 
+// ---------- 첨부 파일 ----------
+let attachments = [];
+
+function renderAttachments() {
+  const list = $("fileList");
+  list.textContent = "";
+  for (const [i, f] of attachments.entries()) {
+    const li = document.createElement("li");
+    const icon = f.kind === "image" ? "🖼️" : f.kind === "pdf" ? "📕" : "📄";
+    const name = document.createElement("span");
+    name.className = "fname";
+    name.textContent = `${icon} ${f.name}`;
+    const meta = document.createElement("span");
+    meta.className = "fmeta";
+    meta.textContent = f.kind === "text" ? `${f.from} 글 ${f.text.length.toLocaleString()}자${f.clipped ? " (일부)" : ""}` : sizeText(f.size);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "fdel";
+    del.textContent = "✕";
+    del.title = "빼기";
+    del.setAttribute("aria-label", `${f.name} 빼기`);
+    del.addEventListener("click", () => {
+      attachments.splice(i, 1);
+      renderAttachments();
+    });
+    li.append(name, meta, del);
+    list.appendChild(li);
+  }
+  list.hidden = attachments.length === 0;
+}
+
+async function addFiles(fileList) {
+  const errors = [];
+  for (const file of Array.from(fileList)) {
+    const total = attachments.reduce((n, f) => n + f.size, 0);
+    if (total + file.size > MAX_TOTAL_BYTES) {
+      errors.push(`${file.name}: 파일을 모두 합쳐 ${sizeText(MAX_TOTAL_BYTES)}까지만 올릴 수 있어요.`);
+      continue;
+    }
+    if (attachments.some((f) => f.name === file.name && f.size === file.size)) continue;
+    try {
+      attachments.push(await readAttachment(file));
+    } catch (err) {
+      errors.push(`${file.name}: ${err.message}`);
+    }
+  }
+  renderAttachments();
+  showNotice(errors.join("\n"));
+}
+
 // ---------- 이벤트 연결 ----------
+$("fileInput").setAttribute("accept", ACCEPT);
+$("fileInput").addEventListener("change", async (e) => {
+  await addFiles(e.target.files);
+  e.target.value = "";
+});
+const drop = $("askCard");
+drop.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  drop.classList.add("dragging");
+});
+drop.addEventListener("dragleave", () => drop.classList.remove("dragging"));
+drop.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  drop.classList.remove("dragging");
+  if (e.dataTransfer?.files?.length) await addFiles(e.dataTransfer.files);
+});
+
 $("run").addEventListener("click", runTeam);
 $("task").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runTeam();
