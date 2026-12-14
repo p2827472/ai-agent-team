@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI 에이전트 팀 · 대장 클로드와 부하들</title>
+  <meta name="description" content="대장 클로드가 일을 나눠 제미나이와 GPT에게 맡기고, 결과를 모아 최종 답을 정리하는 AI 에이전트 팀" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">🧠</span>
+      <div>
+        <h1>AI 에이전트 팀</h1>
+        <p class="sub">대장 클로드 · 부하 제미나이 · 부하 GPT</p>
+      </div>
+    </div>
+    <button id="openSettings" class="ghost" type="button">⚙️ 설정</button>
+  </header>
+
+  <main>
+    <section class="card ask">
+      <label for="task" class="label">대장에게 맡길 일</label>
+      <textarea id="task" rows="4" placeholder="예) 중학교 2학년 농구 수업 3차시 계획을 짜 줘. 차시마다 목표, 활동, 평가를 넣어 줘."></textarea>
+      <div class="row">
+        <span id="modeBadge" class="badge"></span>
+        <button id="run" class="primary" type="button">▶ 팀에게 맡기기</button>
+      </div>
+      <p id="notice" class="notice" hidden></p>
+    </section>
+
+    <section id="flow" class="flow" hidden>
+      <article class="card step" id="step-plan">
+        <header>
+          <h2>① 대장 클로드의 작전</h2>
+          <span class="state" data-state="wait">대기</span>
+        </header>
+        <div class="body"></div>
+      </article>
+
+      <div class="workers">
+        <article class="card step" id="step-gemini">
+          <header>
+            <h2>② 부하 제미나이</h2>
+            <span class="state" data-state="wait">대기</span>
+          </header>
+          <p class="order"></p>
+          <div class="body"></div>
+        </article>
+
+        <article class="card step" id="step-gpt">
+          <header>
+            <h2>③ 부하 GPT</h2>
+            <span class="state" data-state="wait">대기</span>
+          </header>
+          <p class="order"></p>
+          <div class="body"></div>
+        </article>
+      </div>
+
+      <article class="card step final" id="step-final">
+        <header>
+          <h2>④ 대장 클로드의 최종 정리</h2>
+          <span class="state" data-state="wait">대기</span>
+        </header>
+        <div class="body"></div>
+        <div class="row end">
+          <button id="copy" class="ghost" type="button" hidden>📋 최종 답 복사</button>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog" class="settings">
+      <h2>설정</h2>
+      <p class="hint">🔒 키는 이 기기의 이 브라우저에만 저장돼요. 깃허브 저장소나 다른 곳으로는 보내지 않고, 각 회사 서버에 직접 요청할 때만 써요.</p>
+
+      <label class="switch">
+        <input type="checkbox" id="demo" />
+        <span>연습 모드 (키 없이 가짜 응답으로 흐름만 보기)</span>
+      </label>
+
+      <fieldset>
+        <legend>🧠 대장 · Claude (Anthropic)</legend>
+        <label>API 키 <input type="password" id="anthropicKey" autocomplete="off" placeholder="sk-ant-..." /></label>
+        <label>모델 <input type="text" id="claudeModel" autocomplete="off" /></label>
+        <label>생각 깊이
+          <select id="claudeEffort">
+            <option value="low">낮음 (빠름)</option>
+            <option value="medium">보통</option>
+            <option value="high">높음 (꼼꼼함)</option>
+          </select>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>✨ 부하 · Gemini (Google)</legend>
+        <label>API 키 <input type="password" id="geminiKey" autocomplete="off" placeholder="AIza..." /></label>
+        <label>모델 <input type="text" id="geminiModel" autocomplete="off" /></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>🤖 부하 · GPT (OpenAI)</legend>
+        <label>API 키 <input type="password" id="openaiKey" autocomplete="off" placeholder="sk-..." /></label>
+        <label>모델 <input type="text" id="openaiModel" autocomplete="off" /></label>
+      </fieldset>
+
+      <div class="row">
+        <button id="clearKeys" class="danger" type="button">키 모두 지우기</button>
+        <span class="grow"></span>
+        <button id="resetModels" class="ghost" type="button">모델 기본값</button>
+        <button id="saveSettings" class="primary" type="button">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="foot">
+    사용 요금은 각 회사 계정으로 청구돼요 · <a href="https://github.com/p2827472/ai-agent-team">깃허브 저장소</a>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
